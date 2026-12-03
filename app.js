@@ -18,27 +18,83 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 el('vue').appendChild(renderer.domElement);
+// (2026-12-03, owner on a screenshot: "this is really not good at all") The model's colours are display (sRGB)
+// colours: read as such, not as linear light (the scene came out washed out); the ground draped with the IGN
+// aerial photo (sol.json) instead of its blotchy photo-derived tints; the sun where it stood when the photo was
+// taken, casting shadows, and a sky fill strong enough that walls turned away from it are not black.
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xbfd2e0);
 scene.fog = new THREE.Fog(0xbfd2e0, 900, 4200);
 const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.3, 8000);
 camera.position.set(-160, 140, 160);
-scene.add(new THREE.HemisphereLight(0xeef3ff, 0x6b6456, 1.05));
-const sun = new THREE.DirectionalLight(0xfff3df, 1.7);
-sun.position.set(-0.45, 0.7, -0.55).multiplyScalar(100);     // from the south-west, 40 deg up or so
-scene.add(sun);
+const hemi = new THREE.HemisphereLight(0xdfe8f4, 0x9c9480, 1.9);
+scene.add(hemi);
+// the photo's sun: from the south-south-east (its shadows fall NNW), about 50 deg up. Model frame: north =
+// (0.731, 0.682), east = (0.682, -0.731); world = (model x, up, -model y)
+const SUN_AZ = 160 * Math.PI / 180, SUN_EL = 50 * Math.PI / 180;
+const SUN_DIR = (() => {
+  const hx = Math.cos(SUN_AZ) * 0.731 + Math.sin(SUN_AZ) * 0.682, hy = Math.cos(SUN_AZ) * 0.682 - Math.sin(SUN_AZ) * 0.731;
+  return new THREE.Vector3(hx * Math.cos(SUN_EL), Math.sin(SUN_EL), -hy * Math.cos(SUN_EL)).normalize();
+})();
+const sun = new THREE.DirectionalLight(0xfff1dc, 2.6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.bias = -0.0003;
+sun.shadow.normalBias = 0.35;
+sun.shadow.camera.near = 10;
+sun.shadow.camera.far = 3000;
+scene.add(sun, sun.target);
+
+function placeSun(center, dist) {       // the shadow map follows the view: sized to what is seen
+  const half = Math.min(700, Math.max(90, dist * 0.9));
+  const S = sun.shadow.camera;
+  if (S.right !== half) { S.left = -half; S.right = half; S.top = half; S.bottom = -half; S.updateProjectionMatrix(); }
+  const step = 2 * half / 4096 * 4;      // moved in whole steps: shadows do not crawl while the view pans
+  const c = new THREE.Vector3(Math.round(center.x / step) * step, center.y, Math.round(center.z / step) * step);
+  sun.target.position.copy(c);
+  sun.position.copy(c).addScaledVector(SUN_DIR, 1200);
+}
 
 const matOpaque = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
+const matPlant = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: false, side: THREE.DoubleSide });
 const matWater = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: false, transparent: true, opacity: 0.8, depthWrite: false,
-  side: THREE.DoubleSide });
+  side: THREE.DoubleSide, color: new THREE.Color().setRGB(0.62, 0.68, 0.72, THREE.LinearSRGBColorSpace) });   // (a calmer sea)
+const SRGB2LIN = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
+let SOL = null;                    // the ground photo tiles and which ground piece takes which
+const SOL_GAIN = 0.48;
+// (the house model's own garden, gravel, pond, road and pavement keep their colours; its marsh, verges, foreshore
+// and the neighbours' lawns take the photo - as its own colours, a flat green disc showed from the air)
+const PHOTO_GROUND = /^Terrain - (teinte|côte .* - teinte|Marais salant|Accotements|Estran|Jardins voisins)/;
+const matGround = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });   // (smooth: the terrain)
+const solMats = {};
+const texLoader = new THREE.TextureLoader();
+function solMaterial(k) {
+  if (!solMats[k]) {
+    const t = texLoader.load(`data/${SOL.tiles[k].file}`);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    // lit, scaled so that sunlit level ground shows the photo as taken (its shadows lifted in explorateur.py):
+    // the shadows on it are the model's own, cast by the sun standing where the photo's stood
+    solMats[k] = new THREE.MeshLambertMaterial({ map: t, side: THREE.DoubleSide,
+      color: new THREE.Color().setRGB(SOL_GAIN, SOL_GAIN, SOL_GAIN, THREE.LinearSRGBColorSpace) });
+  }
+  return solMats[k];
+}
 
-window.__dbg = { scene, matOpaque, matWater, THREE };
+window.__dbg = { scene, matOpaque, matWater, matPlant, THREE, camera, renderer, hemi, sun, placeSun, solMats };
 const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.target.set(1, 2, -2);
 orbit.maxPolarAngle = Math.PI * 0.495;
 orbit.enableDamping = true;
 orbit.dampingFactor = 0.12;
 orbit.update();
+window.__dbg.orbit = orbit;
 const walk = new PointerLockControls(camera, renderer.domElement);
 let mode = 'survol';
 
@@ -59,21 +115,53 @@ async function loadSite(site) {
     const r = await fetch(`data/${site}.bin.gz`);
     buf = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   } else buf = await (await fetch(`data/${site}.bin`)).arrayBuffer();
-  for (const c of man.chunks) {
+  const solOf = (SOL && SOL.chunks[site]) || [];
+  man.chunks.forEach((c, ci) => {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(buf, c.pos, c.nv * 3), 3));
-    g.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(buf, c.col, c.nv * 3), 3, true));
+    const pos = new Float32Array(buf, c.pos, c.nv * 3);
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const c8 = new Uint8Array(buf, c.col, c.nv * 3), cl = new Float32Array(c8.length);
+    for (let i = 0; i < c8.length; i++) cl[i] = SRGB2LIN[c8[i]];
+    if (c.layer === 'eau')                   // (a greyer sea: the model's blue read as a swimming pool)
+      for (let i = 0; i < cl.length; i += 3) { const m = (cl[i] + cl[i + 1] + cl[i + 2]) / 3; for (let k = 0; k < 3; k++) cl[i + k] += 0.35 * (m - cl[i + k]); }
+    g.setAttribute('color', new THREE.BufferAttribute(cl, 3));
     g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, c.idx, c.nt * 3), 1));
     g.computeBoundingBox();
     g.computeBoundingSphere();
-    if (c.layer === 'eau') g.computeVertexNormals();     // (flat shading drew the thin water slab black)
-    const m = new THREE.Mesh(g, c.layer === 'eau' ? matWater : matOpaque);
+    let mat = matOpaque;
+    if (c.layer === 'eau') { g.computeVertexNormals(); mat = matWater; }     // (flat shading drew the thin water slab black)
+    else if (c.layer === 'vegetation') { g.computeVertexNormals(); mat = matPlant; }
+    else if (c.layer === 'sol' && solOf[ci] >= 0) {
+      const T = SOL.tiles[solOf[ci]], C = CARTE, cs = Math.cos(C.CT), sn = Math.sin(C.CT);
+      const uv = new Float32Array(c.nv * 2);
+      for (let i = 0; i < c.nv; i++) {          // world -> model -> Lambert-93 -> the tile (north up)
+        const dx = pos[3 * i] - C.CTX, dy = -pos[3 * i + 2] - C.CTY;
+        uv[2 * i] = (cs * dx + sn * dy + C.OFF[0] - T.X0) / T.size;
+        uv[2 * i + 1] = (-sn * dx + cs * dy + C.OFF[1] - T.Y0) / T.size;
+      }
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      g.computeVertexNormals();                // (the terrain shaded smoothly, not in facets)
+      // the photo on open ground only (the tint zones: gardens, fields, shores, the marsh); streets, pavements,
+      // squares and paths keep their clean colours - the photo smeared them at eye level. Each object's
+      // triangles follow one another in the chunk: one draw group per run.
+      const obj = new Uint32Array(buf, c.obj, c.nt), runs = [];
+      for (let f = 0; f < c.nt; f++) {
+        const photo = PHOTO_GROUND.test(man.products[obj[f]][1]) ? 0 : 1;
+        if (runs.length && runs[runs.length - 1][2] === photo) runs[runs.length - 1][1] += 3;
+        else runs.push([3 * f, 3, photo]);
+      }
+      for (const [s0, n, k] of runs) g.addGroup(s0, n, k);
+      mat = [solMaterial(solOf[ci]), matGround];
+    }
+    const m = new THREE.Mesh(g, mat);
+    if (c.layer === 'bati' || c.layer === 'vegetation') { m.castShadow = true; m.receiveShadow = true; }
+    else if (c.layer === 'sol') m.receiveShadow = true;
     m.matrixAutoUpdate = false;
     m.userData = { site, layer: c.layer, obj: new Uint32Array(buf, c.obj, c.nt), products: man.products };
     if (c.layer === 'eau') m.renderOrder = 1;
     scene.add(m);
     meshes.push(m);
-  }
+  });
 }
 
 function near(x, z, r, layers) {
@@ -314,6 +402,11 @@ function loop() {
   requestAnimationFrame(loop);
   const dt = Math.min(clock.getDelta(), 0.1);
   if (mode === 'survol') orbit.update(); else stepWalk(dt);
+  if (mode === 'survol') placeSun(orbit.target, camera.position.distanceTo(orbit.target));
+  else {
+    const f = new THREE.Vector3(); camera.getWorldDirection(f); f.y = 0; f.normalize();
+    placeSun(camera.position.clone().addScaledVector(f, 60), 120);
+  }
   renderer.render(scene, camera);
   fpsN++; fpsT += dt; mapT += dt;
   if (fpsT > 0.5) { fps = fpsN / fpsT; fpsN = 0; fpsT = 0; }
@@ -337,6 +430,7 @@ addEventListener('resize', () => {
   img.src = 'data/carte.jpg';
   const { sites, gz } = await (await fetch('data/sites.json')).json();
   GZ = !!gz;
+  try { SOL = await (await fetch('data/sol.json')).json(); } catch (e) { SOL = null; }   // (without it: the tints)
   for (const s of sites) {
     siteOn[s] = s !== 'environs';
     checkbox(el('sites'), SITE_LABEL[s] || s, siteOn[s], on => { siteOn[s] = on; applyVisibility(); });
