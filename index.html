@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Explorateur Barfleur</title>
+<style>
+  :root { --bg: rgba(20, 22, 24, 0.84); --fg: #eceae4; --mute: #a9a59b; --acc: #e8b04a; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #b9cbd8; font: 13px/1.4 system-ui, sans-serif; color: var(--fg); }
+  #vue { position: fixed; inset: 0; }
+  .panneau { position: fixed; background: var(--bg); border-radius: 8px; padding: 10px 12px; box-shadow: 0 2px 10px rgba(0,0,0,.3); }
+  #outils { top: 10px; left: 10px; width: 290px; }
+  #outils select, #outils button, #outils input[type=range] { width: 100%; margin: 3px 0; }
+  select, button { background: #2c2f33; color: var(--fg); border: 1px solid #555; border-radius: 5px; padding: 4px 6px; font: inherit; }
+  button:hover { border-color: var(--acc); cursor: pointer; }
+  .rang { display: flex; gap: 6px; }
+  .rang > * { flex: 1; }
+  .calques label { display: inline-block; margin: 2px 10px 2px 0; white-space: nowrap; }
+  h1 { font-size: 14px; margin: 0 0 6px; color: var(--acc); }
+  h2 { font-size: 12px; margin: 8px 0 2px; color: var(--mute); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  #fiche { top: 10px; right: 10px; width: 330px; max-height: 55vh; overflow: auto; display: none; }
+  #fiche table { border-collapse: collapse; width: 100%; }
+  #fiche td { border-top: 1px solid #3a3d40; padding: 3px 4px; vertical-align: top; }
+  #fiche td:first-child { color: var(--mute); width: 40%; }
+  #fiche .ferme { float: right; padding: 0 6px; }
+  #carte { bottom: 10px; right: 10px; padding: 6px; }
+  #carte canvas { display: block; border-radius: 4px; cursor: crosshair; }
+  #carte .zoom { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 3px; }
+  #carte .zoom button { width: 26px; padding: 0; }
+  #etat { bottom: 10px; left: 10px; font-variant-numeric: tabular-nums; }
+  #aide { color: var(--mute); font-size: 12px; margin-top: 6px; }
+  #chargement { top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 15px; }
+  #viseur { position: fixed; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; display: none; pointer-events: none; }
+  #viseur::before, #viseur::after { content: ""; position: absolute; background: #fff; box-shadow: 0 0 2px #000; }
+  #viseur::before { left: 6px; top: 0; width: 2px; height: 14px; }
+  #viseur::after { top: 6px; left: 0; height: 2px; width: 14px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="vue"></div>
+<div id="viseur"></div>
+<div id="outils" class="panneau">
+  <h1>Barfleur — explorateur 3D</h1>
+  <select id="lieux"><option value="">Aller à…</option></select>
+  <div class="rang">
+    <button id="mode" title="M">Marcher (M)</button>
+    <button id="dessus">Vue de dessus</button>
+  </div>
+  <h2>Vitesse</h2>
+  <input id="vitesse" type="range" min="1" max="60" value="6">
+  <h2>Calques</h2>
+  <div class="calques" id="sites"></div>
+  <div class="calques" id="couches"></div>
+  <div id="aide">Survol : glisser = tourner, clic droit = déplacer, molette = zoom, double-clic = viser, clic = fiche.<br>
+  Marche : clic dans la vue, ZQSD/WASD/flèches, Maj = courir, Espace/C = monter/descendre, Échap = quitter.</div>
+</div>
+<div id="fiche" class="panneau"></div>
+<div id="carte" class="panneau"><canvas id="cv" width="300" height="300"></canvas>
+  <div class="zoom"><button id="zp">+</button><button id="zm">−</button></div></div>
+<div id="etat" class="panneau">…</div>
+<div id="chargement" class="panneau">Chargement…</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
