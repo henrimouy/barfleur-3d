@@ -112,8 +112,21 @@ async function loadSite(site) {
   const man = await (await fetch(`data/${site}.json`)).json();
   let buf;
   if (GZ) {                       // the published site: data stored gzipped (GitHub refuses files over 100 MB)
-    const r = await fetch(`data/${site}.bin.gz`);
-    buf = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    // the whole file first, then unpacked (unpacking while downloading kept the connection idle in a busy
+    // or hidden tab and the server dropped it - the 40 MB harbour); a broken download is tried again
+    let gz = null;
+    for (let k = 1; k <= 4 && !gz; k++) {
+      try {
+        const r = await fetch(`data/${site}.bin.gz`, { cache: k > 1 ? 'reload' : 'default' });
+        if (!r.ok) throw new Error(r.status);
+        gz = await r.blob();
+      } catch (e) {
+        if (k === 4) throw e;
+        el('chargement').textContent = `Chargement : ${SITE_LABEL[site] || site}… (nouvel essai ${k + 1})`;
+        await new Promise(res => setTimeout(res, 1500 * k));
+      }
+    }
+    buf = await new Response(gz.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   } else buf = await (await fetch(`data/${site}.bin`)).arrayBuffer();
   const solOf = (SOL && SOL.chunks[site]) || [];
   man.chunks.forEach((c, ci) => {
