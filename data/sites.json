@@ -1,1 +1,1 @@
-{"sites": ["maison", "quartier", "port", "cote"], "gz": true}
+{"sites": ["maison", "quartier", "port", "cote"], "gz": true, "parts": {"quartier": 2, "port": 5}}

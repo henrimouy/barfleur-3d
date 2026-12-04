@@ -101,7 +101,7 @@ let mode = 'survol';
 // --- data -----------------------------------------------------------------------------------------------
 const meshes = [];                 // every chunk mesh
 const siteOn = {}, layerOn = { bati: true, sol: true, vegetation: true, eau: true };
-let CARTE = null, GZ = false;
+let CARTE = null, GZ = false, PARTS = null;
 
 function applyVisibility() {
   for (const m of meshes) m.visible = siteOn[m.userData.site] && layerOn[m.userData.layer];
@@ -114,18 +114,26 @@ async function loadSite(site) {
   if (GZ) {                       // the published site: data stored gzipped (GitHub refuses files over 100 MB)
     // the whole file first, then unpacked (unpacking while downloading kept the connection idle in a busy
     // or hidden tab and the server dropped it - the 40 MB harbour); a broken download is tried again
-    let gz = null;
-    for (let k = 1; k <= 4 && !gz; k++) {
-      try {
-        const r = await fetch(`data/${site}.bin.gz`, { cache: k > 1 ? 'reload' : 'default' });
-        if (!r.ok) throw new Error(r.status);
-        gz = await r.blob();
-      } catch (e) {
-        if (k === 4) throw e;
-        el('chargement').textContent = `Chargement : ${SITE_LABEL[site] || site}… (nouvel essai ${k + 1})`;
-        await new Promise(res => setTimeout(res, 1500 * k));
+    // big files come in 8 MB parts (<site>.bin.gz.0, .1, ...: PARTS[site] of them), each fetched on its own
+    const n = (PARTS && PARTS[site]) || 0;
+    const urls = n ? [...Array(n).keys()].map(i => `data/${site}.bin.gz.${i}`) : [`data/${site}.bin.gz`];
+    const blobs = [];
+    for (const [i, u] of urls.entries()) {
+      let b = null;
+      for (let k = 1; k <= 5 && !b; k++) {
+        try {
+          const r = await fetch(u, { cache: k > 1 ? 'reload' : 'default' });
+          if (!r.ok) throw new Error(r.status);
+          b = await r.blob();
+        } catch (e) {
+          if (k === 5) throw e;
+          await new Promise(res => setTimeout(res, 1500 * k));
+        }
       }
+      blobs.push(b);
+      el('chargement').textContent = `Chargement : ${SITE_LABEL[site] || site}… ${Math.round(100 * (i + 1) / urls.length)} %`;
     }
+    const gz = new Blob(blobs);
     buf = await new Response(gz.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   } else buf = await (await fetch(`data/${site}.bin`)).arrayBuffer();
   const solOf = (SOL && SOL.chunks[site]) || [];
@@ -441,8 +449,9 @@ addEventListener('resize', () => {
 (async () => {
   CARTE = await (await fetch('data/carte.json')).json();
   img.src = 'data/carte.jpg';
-  const { sites, gz } = await (await fetch('data/sites.json')).json();
+  const { sites, gz, parts } = await (await fetch('data/sites.json', { cache: 'no-cache' })).json();
   GZ = !!gz;
+  PARTS = parts || null;
   try { SOL = await (await fetch('data/sol.json')).json(); } catch (e) { SOL = null; }   // (without it: the tints)
   for (const s of sites) {
     siteOn[s] = s !== 'environs';
